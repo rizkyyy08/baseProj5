@@ -1,57 +1,156 @@
 package com.pmob.baseproj5
 
-import android.R
-import android.content.Intent
 import android.os.Bundle
-import android.widget.ArrayAdapter
-import androidx.activity.enableEdgeToEdge
+import android.view.LayoutInflater
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.Observer
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import coil.load
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.pmob.baseproj5.databinding.ActivityMainBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
+
     private lateinit var binding: ActivityMainBinding
-    private lateinit var dbBarang: DatabaseBarang
-    private lateinit var barangDao:BarangDao
-    private lateinit var appExecutors: AppExecutor
+    private lateinit var database: DatabaseBarang
+    private lateinit var dao: BarangDao
+    private lateinit var barangAdapter: BarangAdapter
+    private lateinit var storyAdapter: StoryAdapter
+
+    private var storiesSet = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        appExecutors = AppExecutor()
-        dbBarang = DatabaseBarang.getDatabase(applicationContext)
-        barangDao = dbBarang.barangDao()
-        binding.apply {
-            fabAdd.setOnClickListener {
-                appExecutors.diskIO.execute {
-                    val barangTitles = listOf("Meja", "Semen", "Triplek", "Pasir")
-                    val jenisBarang = listOf("Perabotan", "Material", "Material", "Material")
-                    val hargaBarang = listOf(50000,48000,15000,68000)
-                    for(i in 1..4){
-                        val newBarang = Barang(i, barangTitles[i-1], jenisBarang[i-1], hargaBarang[i-1])
-                        barangDao.insert(newBarang)
-                    }
 
+        database = DatabaseBarang.getDatabase(this)
+        dao = database.barangDao()
+
+        setupStoryRecyclerView()
+        setupPostRecyclerView()
+
+        dao.getAllBarang().observe(this) { barangs ->
+            // The main post feed is always updated
+            barangAdapter.submitList(barangs)
+
+
+            if (!storiesSet && barangs.isNotEmpty()) {
+                storyAdapter.submitList(barangs.distinctBy { it.username })
+                storiesSet = true
+            }
+
+
+            if (barangs.isEmpty()) {
+                addInitialPosts()
+            }
+        }
+
+        binding.fabAddPost.setOnClickListener {
+            showAddEditDialog(null)
+        }
+    }
+
+    private fun setupStoryRecyclerView() {
+        storyAdapter = StoryAdapter()
+        binding.rvStories.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity, LinearLayoutManager.HORIZONTAL, false)
+            adapter = storyAdapter
+        }
+    }
+
+    private fun setupPostRecyclerView() {
+        barangAdapter = BarangAdapter(
+            onEditClick = { barang ->
+                showAddEditDialog(barang)
+            },
+            onDeleteClick = { barang ->
+                showDeleteConfirmationDialog(barang)
+            }
+        )
+        binding.rvPosts.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = barangAdapter
+        }
+    }
+
+    private fun addInitialPosts() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val initialPosts = listOf(
+                Barang(username = "intan_dwi", caption = "Liburan ke pantai 🌊", image = "https://i.imgur.com/r33q6x5.jpeg", profilePic = "https://i.pravatar.cc/150?u=intan_dwi"),
+                Barang(username = "rubi_community", caption = "Edukasi anak SD 💚", image = "https://i.imgur.com/C5Gj2sD.jpeg", profilePic = "https://i.pravatar.cc/150?u=rubi_community"),
+                Barang(username = "minda_04", caption = "Hari yang menyenangkan! ☀️", image = "https://i.imgur.com/k6K4g3K.jpeg", profilePic = "https://i.pravatar.cc/150?u=minda_04")
+            )
+            initialPosts.forEach { dao.insertBarang(it) }
+        }
+    }
+
+    private fun showAddEditDialog(barang: Barang?) {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_add_post, null)
+        val etUsername = dialogView.findViewById<EditText>(R.id.etUsername)
+        val etCaption = dialogView.findViewById<EditText>(R.id.etCaption)
+        val etImageUrl = dialogView.findViewById<EditText>(R.id.etImageUrl)
+        val ivPreview = dialogView.findViewById<ImageView>(R.id.ivPreview)
+
+        val title = if (barang == null) "Tambah Post Baru" else "Edit Post"
+
+        barang?.let {
+            etUsername.setText(it.username)
+            etCaption.setText(it.caption)
+            etImageUrl.setText(it.image)
+            ivPreview.load(it.image)
+        }
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setView(dialogView)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Simpan", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val username = etUsername.text.toString().trim()
+                val caption = etCaption.text.toString().trim()
+                val imageUrl = etImageUrl.text.toString().trim()
+
+                if (username.isBlank() || imageUrl.isBlank()) {
+                    Toast.makeText(this, "Username dan URL Gambar tidak boleh kosong", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val newBarang = barang?.copy(username = username, caption = caption, image = imageUrl) 
+                        ?: Barang(username = username, caption = caption, image = imageUrl, profilePic = "https://i.pravatar.cc/150?u=default") // Using a reliable default profile pic
+                    
+                    if (barang == null) {
+                        dao.insertBarang(newBarang)
+                    } else {
+                        dao.updateBarang(newBarang)
+                    }
+                }
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showDeleteConfirmationDialog(barang: Barang) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Hapus Post")
+            .setMessage("Apakah Anda yakin ingin menghapus post ini?")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus") { _, _ ->
+                lifecycleScope.launch(Dispatchers.IO) {
+                    dao.deleteBarang(barang)
                 }
             }
-            val barangList: LiveData<List<Barang>> = barangDao.getAllBarang()
-            barangList.observe(this@MainActivity, Observer { list ->
-                val namaBarangList = list.map { it.nama }
-                lvRoomDb.adapter = ArrayAdapter(
-                    this@MainActivity,
-                    R.layout.simple_list_item_1, namaBarangList
-                )
-                lvRoomDb.setOnItemClickListener { _, _, position, _ ->
-                    val selectedBarang = list[position]
-// Dapatkan ID atau data lain yang perlu dikirim ke halaman detail
-                    val detailIntent = Intent(this@MainActivity, DetailActivity::class.java)
-                    detailIntent.putExtra("barang_id", selectedBarang.id) // Contoh: Kirim ID
-                    startActivity(detailIntent)
-                }
-            })
-        }
+            .show()
     }
 }
