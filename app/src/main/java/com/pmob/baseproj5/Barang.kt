@@ -1,20 +1,17 @@
 package com.pmob.baseproj5
 
-import androidx.room.ColumnInfo
+import android.os.Parcelable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.parcelize.Parcelize
 
-@Entity(tableName = "barang")
+@Parcelize
+@Entity(tableName = "barang_table")
 data class Barang(
     @PrimaryKey(autoGenerate = true)
     val id: Int = 0,
-
-    @ColumnInfo(name = "nama")
-    val nama: String,
-
-    @ColumnInfo(name = "jenis")
-    val jenis: String,
-
-    @ColumnInfo(name = "harga")
-    val harga: Int
-)
+    var username: String,
+    var caption: String,
+    var image: String,
+    var profilePic: String
+) : Parcelable
